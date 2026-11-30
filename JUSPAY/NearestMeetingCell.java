@@ -20,7 +20,7 @@ public class NearestMeetingCell {
 
         int minDistance = Integer.MAX_VALUE;
         int answer = -1;
-
+        
         // Find the nearest common reachable node
         for (int i = 0; i < n; i++) {
 
@@ -39,7 +39,7 @@ public class NearestMeetingCell {
     }
 
     // Calculate distance from a starting node
-    private void calculateDistance(int[] edges, int start, int[] dist) {
+    public void calculateDistance(int[] edges, int start, int[] dist) {
 
         int curr = start;
         int d = 0;

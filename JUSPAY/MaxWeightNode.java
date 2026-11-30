@@ -4,7 +4,7 @@ public class MaxWeightNode {
         int weights[] = new int[n];   // stores the sum of value nodes connected to each value giving us the answer
         
         for(int i = 0 ; i < n ; i++){
-            if(edge[i] >= 0 && edge[i] < n){
+            if(edge[i] >= 0 && edge[i] < n){ // we can u                       7                      B                                            se (enge[i] != -1) too coz here we are just ignoring the values that are bigger than the lenght of array
                 weights[edge[i]] += i;
             }
         }
