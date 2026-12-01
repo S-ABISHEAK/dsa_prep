@@ -1,93 +1,58 @@
+
 import java.util.*;
-class TreeofLockingSpace {
+
+public class Main {
+
     static class Node {
         String name;
         Node parent;
         List<Node> children = new ArrayList<>();
 
-        // -1 means unlocked
-        int lockedBy = -1;
+        int lockedDescendantCount = 0;
+        int lockedBy = -1; // -1 means unlocked
 
-        Node(String name) {
+        Node(String name, Node parent) {
             this.name = name;
+            this.parent = parent;
         }
     }
 
     static class LockingTree {
 
-        private final Map<String, Node> nodeMap = new HashMap<>();
-        private final Node root;
-        private final int m;
+        Map<String, Node> nodeMap = new HashMap<>();
 
-        // Build a tree from node names and parent-child edges
-        LockingTree(String rootName, int m,
-                    List<String> names,
-                    String[][] edges) {
+        // Build tree from level-order input
+        LockingTree(List<String> names, int m) {
 
-            if (m < 1)
-                throw new IllegalArgumentException("Invalid m");
+            Node root = new Node(names.get(0), null);
+            nodeMap.put(root.name, root);
 
-            if (rootName == null || names == null || edges == null)
-                throw new IllegalArgumentException("Null input");
-
-            this.m = m;
-
-            // Create nodes
-            for (String name : names) {
-                if (name == null || nodeMap.containsKey(name))
-                    throw new IllegalArgumentException("Invalid or duplicate name");
-
-                nodeMap.put(name, new Node(name));
-            }
-
-            root = nodeMap.get(rootName);
-
-            if (root == null)
-                throw new IllegalArgumentException("Root not found");
-
-            // Connect parent and child nodes
-            for (String[] edge : edges) {
-
-                if (edge == null || edge.length != 2)
-                    throw new IllegalArgumentException("Invalid edge");
-
-                Node parent = nodeMap.get(edge[0]);
-                Node child = nodeMap.get(edge[1]);
-
-                if (parent == null || child == null)
-                    throw new IllegalArgumentException("Unknown node");
-
-                if (child == root || child.parent != null)
-                    throw new IllegalArgumentException("Invalid parent");
-
-                if (parent.children.size() >= m)
-                    throw new IllegalArgumentException("Too many children");
-
-                parent.children.add(child);
-                child.parent = parent;
-            }
-
-            // Verify that all nodes are reachable from root
-            Set<Node> visited = new HashSet<>();
             Queue<Node> queue = new ArrayDeque<>();
             queue.add(root);
 
-            while (!queue.isEmpty()) {
+            int next = 1;
 
-                Node current = queue.poll();
+            while (next < names.size()) {
 
-                if (!visited.add(current))
-                    throw new IllegalArgumentException("Cycle detected");
+                Node parent = queue.poll();
 
-                queue.addAll(current.children);
+                for (int i = 0;
+                     i < m && next < names.size();
+                     i++) {
+
+                    Node child =
+                        new Node(names.get(next++), parent);
+
+                    parent.children.add(child);
+                    nodeMap.put(child.name, child);
+
+                    queue.add(child);
+                }
             }
-
-            if (visited.size() != nodeMap.size())
-                throw new IllegalArgumentException("Disconnected or cyclic tree");
         }
 
         // Check whether any ancestor is locked
-        private boolean hasLockedAncestor(Node node) {
+        boolean hasLockedAncestor(Node node) {
 
             Node parent = node.parent;
 
@@ -102,183 +67,167 @@ class TreeofLockingSpace {
             return false;
         }
 
-        // Find all locked descendants using BFS
-        private List<Node> getLockedDescendants(Node node) {
+        // Update locked descendant count of ancestors
+        void updateAncestorCounts(Node node, int change) {
 
-            List<Node> result = new ArrayList<>();
-            Queue<Node> queue = new ArrayDeque<>();
+            Node parent = node.parent;
 
-            queue.add(node);
+            while (parent != null) {
 
-            while (!queue.isEmpty()) {
-
-                Node current = queue.poll();
-
-                for (Node child : current.children) {
-
-                    if (child.lockedBy != -1)
-                        result.add(child);
-
-                    queue.add(child);
-                }
+                parent.lockedDescendantCount += change;
+                parent = parent.parent;
             }
-
-            return result;
         }
 
         // Operation 1: Lock
-        public boolean lock(String name, int uid) {
+        boolean lock(String name, int userId) {
 
             Node node = nodeMap.get(name);
 
-            if (node == null || uid == -1)
+            if (node == null)
                 return false;
 
+            // Node already locked
             if (node.lockedBy != -1)
                 return false;
 
+            // Descendant already locked
+            if (node.lockedDescendantCount > 0)
+                return false;
+
+            // Ancestor already locked
             if (hasLockedAncestor(node))
                 return false;
 
-            if (!getLockedDescendants(node).isEmpty())
-                return false;
+            node.lockedBy = userId;
 
-            node.lockedBy = uid;
+            updateAncestorCounts(node, 1);
 
             return true;
         }
 
         // Operation 2: Unlock
-        public boolean unlock(String name, int uid) {
+        boolean unlock(String name, int userId) {
 
             Node node = nodeMap.get(name);
 
-            if (node == null || uid == -1)
+            if (node == null)
                 return false;
 
-            if (node.lockedBy != uid)
+            // Only the locking user can unlock
+            if (node.lockedBy != userId)
                 return false;
 
             node.lockedBy = -1;
+
+            updateAncestorCounts(node, -1);
 
             return true;
         }
 
         // Operation 3: Upgrade
-        public boolean upgrade(String name, int uid) {
+        boolean upgrade(String name, int userId) {
 
             Node node = nodeMap.get(name);
 
-            if (node == null || uid == -1)
+            if (node == null)
                 return false;
 
             // Current node must be unlocked
             if (node.lockedBy != -1)
                 return false;
 
-            // No ancestor can be locked
+            // At least one locked descendant required
+            if (node.lockedDescendantCount == 0)
+                return false;
+
+            // No locked ancestor allowed
             if (hasLockedAncestor(node))
                 return false;
 
-            List<Node> descendants =
-                    getLockedDescendants(node);
+            List<Node> lockedNodes = new ArrayList<>();
+            Queue<Node> queue = new ArrayDeque<>();
 
-            // At least one locked descendant required
-            if (descendants.isEmpty())
-                return false;
+            queue.add(node);
 
-            // Validate ALL owners before changing anything
-            for (Node child : descendants) {
+            // Step 1: Find and validate locked descendants
+            while (!queue.isEmpty()) {
 
-                if (child.lockedBy != uid)
-                    return false;
+                Node current = queue.poll();
+
+                for (Node child : current.children) {
+
+                    if (child.lockedBy != -1) {
+
+                        // Different user -> upgrade fails
+                        if (child.lockedBy != userId)
+                            return false;
+
+                        lockedNodes.add(child);
+
+                    } else if (child.lockedDescendantCount > 0) {
+
+                        // Explore only branches containing locks
+                        queue.add(child);
+                    }
+                }
             }
 
-            // Unlock all locked descendants
-            for (Node child : descendants) {
-                child.lockedBy = -1;
+            // Step 2: Unlock all verified descendants
+            for (Node lockedNode : lockedNodes) {
+                unlock(lockedNode.name, userId);
             }
 
-            // Lock the requested node
-            node.lockedBy = uid;
-
-            return true;
-        }
-
-        // Safe inspection method for testing
-        public Map<String, Integer> getLocks() {
-
-            Map<String, Integer> result = new LinkedHashMap<>();
-
-            for (Map.Entry<String, Node> entry : nodeMap.entrySet()) {
-
-                if (entry.getValue().lockedBy != -1)
-                    result.put(entry.getKey(), entry.getValue().lockedBy);
-            }
-
-            return result;
+            // Step 3: Lock current node
+            return lock(name, userId);
         }
     }
 
     public static void main(String[] args) {
 
-        List<String> names = Arrays.asList(
-                "World", "Asia", "Africa",
-                "China", "India", "SouthAfrica", "Egypt"
-        );
+        Scanner scanner = new Scanner(System.in);
 
-        // Explicit edges: supports unbalanced trees too
-        String[][] edges = {
-                {"World", "Asia"},
-                {"World", "Africa"},
-                {"Asia", "China"},
-                {"Asia", "India"},
-                {"Africa", "SouthAfrica"},
-                {"Africa", "Egypt"}
-        };
+        int n = scanner.nextInt();
+        int m = scanner.nextInt();
+        int q = scanner.nextInt();
 
-        LockingTree tree = new LockingTree(
-                "World", 2, names, edges
-        );
+        List<String> names = new ArrayList<>();
 
-        String[] queries = {
-                "1 China 9",
-                "1 India 9",
-                "3 Asia 9",
-                "2 India 9",
-                "2 Asia 9"
-        };
+        for (int i = 0; i < n; i++) {
+            names.add(scanner.next());
+        }
 
-        for (String query : queries) {
+        LockingTree tree = new LockingTree(names, m);
 
-            String[] parts = query.trim().split("\\s+");
+        StringBuilder output = new StringBuilder();
 
-            int operation = Integer.parseInt(parts[0]);
-            String name = parts[1];
-            int uid = Integer.parseInt(parts[2]);
+        for (int i = 0; i < q; i++) {
 
-            boolean result;
+            int operation = scanner.nextInt();
+            String name = scanner.next();
+            int userId = scanner.nextInt();
+
+            boolean success = false;
 
             switch (operation) {
+
                 case 1:
-                    result = tree.lock(name, uid);
+                    success = tree.lock(name, userId);
                     break;
 
                 case 2:
-                    result = tree.unlock(name, uid);
+                    success = tree.unlock(name, userId);
                     break;
 
                 case 3:
-                    result = tree.upgrade(name, uid);
+                    success = tree.upgrade(name, userId);
                     break;
-
-                default:
-                    result = false;
             }
 
-            System.out.println(result);
+            output.append(success).append('\n');
         }
 
-        System.out.println("Final locks: " + tree.getLocks());
+        System.out.print(output);
+        scanner.close();
     }
 }
