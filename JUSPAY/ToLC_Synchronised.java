@@ -1,203 +1,255 @@
+
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class ToLC_Synchronised {
-    
-    // declare all the global scoped variables first using static method
 
-    static int m ;
-    static List<String> nodes = new ArrayList<>();
-    static Map<String, Integer> indexMap = new HashMap<>();
-    static Map<String , Integer> lockedBy = new HashMap<>();
+    static class PetersonLock {
 
-    // decare static methods to use the global static variables and work with them
+        AtomicBoolean[] flag = {new AtomicBoolean(false), new AtomicBoolean(false)};
+        AtomicInteger turn = new AtomicInteger(0);
 
-    static Boolean hasLockedAncestors(int index){
+        void enter(int threadID) {
 
-        // Before using the formula always check if index is valid
-        
-        while(index > 0){
-            index = (index - 1)/m;
-            
-            // lockedBy needs string so get it using the index calculated
-            
-            String parent = nodes.get(index);
-            if(lockedBy.containsKey(parent)){
-                return true; // parent locked
+            int other = 1 - threadID;
+            flag[threadID].set(true);
+            turn.set(other);
+
+            while (flag[other].get() && turn.get() == other) {
+                Thread.onSpinWait();
             }
         }
-        return false; // parent not locked
+
+        void exit(int threadID) {
+            flag[threadID].set(false);
+        }
     }
 
+    static class Node {
 
-    static List<String> getLockedDescendents(int index){
+        String name;
+        Node parent;
+        List<Node> children = new ArrayList<>();
+        int lockedDescendents = 0;
+        int lockedBy = -1;
 
-        // need to consider multiple levels of decendents till the root so use extra variables
-        List<String> descendents = new ArrayList<>();
-        Queue<Integer> queue = new ArrayDeque<>();
+        Node(String name, Node parent) {
+            this.name = name;
+            this.parent = parent;
+        }
+    }
 
-        queue.add(index);
+    static class LockingTree {
 
-        while(!queue.isEmpty()){
+        final PetersonLock mutex = new PetersonLock();
 
-            int parentIndex = queue.poll();
+        Map<String, Node> NodeMap = new HashMap<>();
 
-            // Do all the calculations in the index value itself no need of strings
+        LockingTree(List<String> names, int m) {
+            // first create the tree's root node
+            Node root = new Node(names.get(0), null);
+            NodeMap.put(root.name, root);
 
-            int firstChild = (parentIndex * m) + 1;
-            for(int j = 0 ; j < m ; j++){
-                int childIndex = firstChild + j;
+            Queue<Node> queue = new ArrayDeque<>();
+            queue.add(root);
 
-                if(childIndex >= nodes.size()){
+            int next = 1;
+
+            while (next < names.size()) {
+                Node parent = queue.poll();
+
+                for (int i = 0; i < m && next < names.size(); i++) {
+                    Node child = new Node(names.get(next++), parent);
+                    NodeMap.put(child.name, child);
+                    parent.children.add(child);
+                    queue.add(child);
+                }
+            }
+        }
+
+        boolean hasLockedAncestors(Node node) {
+
+            Node parent = node.parent;
+
+            while (parent != null) {
+                if (parent.lockedBy != -1) {
+                    return true;
+                }
+                parent = parent.parent; // check if higher lvl parents are locked or not
+            }
+            return false;
+        }
+
+        void updateLockedDescendents(Node node, int count) {
+
+            Node parent = node.parent;
+            while (parent != null) {
+                parent.lockedDescendents += count;
+                parent = parent.parent;
+            }
+        }
+
+        boolean lock(String name, int uid, int threadID) {
+
+            mutex.enter(threadID);
+            try {
+
+                // get the node forst
+                Node node = NodeMap.get(name);
+
+                if (node == null) {
+                    return false;
+                }
+
+                if (node.lockedBy != -1) {
+                    return false;
+                }
+
+                if (hasLockedAncestors(node)) {
+                    return false;
+                }
+
+                if (node.lockedDescendents > 0) {
+                    return false;
+                }
+
+                node.lockedBy = uid;
+                updateLockedDescendents(node, 1);
+                return true;
+            } finally {
+                mutex.exit(threadID);
+            }
+        }
+
+        boolean unlock(String name, int uid, int threadID) {
+
+            mutex.enter(threadID);
+            try {
+                Node node = NodeMap.get(name);
+
+                if (node == null) {
+                    return false;
+                }
+
+                if (node.lockedBy != uid) {
+                    return false;
+                }
+
+                node.lockedBy = -1;
+                updateLockedDescendents(node, -1);
+                return true;
+            } finally {
+                mutex.exit(threadID);
+            }
+        }
+
+        boolean upgrade(String name, int uid, int threadID) {
+
+            mutex.enter(threadID);
+
+            try {
+                Node node = NodeMap.get(name);
+
+                if (node == null) {
+                    return false;
+                }
+
+                if (node.lockedBy != -1) {
+                    return false;
+                }
+
+                if (hasLockedAncestors(node)) {
+                    return false;
+                }
+
+                if (node.lockedDescendents == 0) {
+                    return false;
+                }
+
+                List<Node> childrens = new ArrayList<>();
+                Queue<Node> queue = new ArrayDeque<>();
+
+                // IMPORTENT.... if we create a queue then at that time itself we will need to puch in a node ,,,
+                queue.add(node);
+
+                while (!queue.isEmpty()) {
+                    Node current = queue.poll();
+                    for (Node child : current.children) {
+                        if (child.lockedBy != -1) {
+                            if (child.lockedBy != uid) {  // problem ??
+                                return false;
+                            } 
+                            childrens.add(child);
+                        }
+                        else if (child.lockedDescendents > 0) {
+                                queue.add(child);
+                        }
+                    }
+                }
+                for (Node child : childrens) {
+                    // unlock(child.name, uid);
+                    child.lockedBy = -1;
+                    updateLockedDescendents(child, -1);
+                }
+                node.lockedBy = uid;
+                updateLockedDescendents(node, 1);
+
+                return true;
+            } finally {
+                mutex.exit(threadID);
+            }
+
+        }
+    }
+
+    public static void main(String[] args) {
+
+        Scanner scanner = new Scanner(System.in);
+
+        int nodes = scanner.nextInt();
+        int m_ary = scanner.nextInt();
+        int queries = scanner.nextInt();
+
+        List<String> names = new ArrayList<>();
+
+        for (int i = 0; i < nodes; i++) {
+            names.add(scanner.next());
+        }
+
+        LockingTree tree = new LockingTree(names, m_ary);
+
+        StringBuilder output = new StringBuilder();
+
+        int threadID = 0;
+
+        for (int i = 0; i < queries; i++) {
+
+            int operation = scanner.nextInt();
+            String name = scanner.next();
+            int uid = scanner.nextInt();
+
+            boolean success = false;
+
+            switch (operation) {
+
+                case 1:
+                    success = tree.lock(name, uid, threadID);
                     break;
-                }
 
-                // get the string name and add it to the list
+                case 2:
+                    success = tree.unlock(name, uid, threadID);
+                    break;
 
-                String childname = nodes.get(childIndex);
-
-                // Check if locked else leave it
-
-                if(lockedBy.containsKey(childname)){
-                    descendents.add(childname);
-                }
-                queue.add(childIndex);
+                case 3:
+                    success = tree.upgrade(name, uid, threadID);
+                    break;
             }
+            output.append(success).append("\n");
         }
-        return descendents;
+
+        System.out.println(output);
+        System.gc();
+        scanner.close();
     }
-
-    synchronized static boolean lock(String name, int uid){
-
-        // get the index of name for checks
-        Integer index = indexMap.get(name);
-
-        if(index == null){  // index has to be an Object type not base int
-            return false;
-        }
-
-        // should be unlocked
-        if(lockedBy.containsKey(name)){
-            return false;
-        }
-
-        if(hasLockedAncestors(index)){
-            return false;
-        }
-
-        if(!getLockedDescendents(index).isEmpty()){
-            return false;
-        }
-
-        lockedBy.put(name,uid);
-
-        return true;
-    }
-
-
-    synchronized static boolean unlock(String name, int uid){
-
-        // just check if the uid matches the id with which it is locked
-        if(!Objects.equals(lockedBy.get(name), uid)){
-            return false;
-        }
-
-        lockedBy.remove(name);
-
-        return true;
-    }
-
-
-    synchronized static boolean upgrade(String name, int uid){
-
-        // index related checks needs the index of name
-
-        Integer index = indexMap.get(name);
-
-        if(index == null){
-            return false;
-        }
-
-        // node should be unlocked
-        if(lockedBy.containsKey(name)){
-            return false;
-        }
-
-        // Ancestors should be unlocked
-
-        if(hasLockedAncestors(index)){
-            return false;
-        }
-
-        // get the list of descendents with same id lockage
-
-        List<String> descendents = getLockedDescendents(index);
-
-        // Atleast one should be locked
-        if(descendents.isEmpty()){
-            return false;
-        }
-
-        //  locked descendents should be of same id
-        for(String child : descendents){
-            if(!Objects.equals(lockedBy.get(child), uid)){
-                return false;
-            }
-        }
-
-        for(String child : descendents){
-            lockedBy.remove(child);
-        }
-        lockedBy.put(name, uid);
-
-        return true;
-        
-    }
-    public static void main(String[] args) throws InterruptedException {
-        int n = 7;
-        m = 2;
-
-        nodes = Arrays.asList(
-                "World",
-                "Asia",
-                "Africa",
-                "China",
-                "India",
-                "SouthAfrica",
-                "Egypt"
-        );
-
-        for (int i = 0; i < n; i++) {
-            indexMap.put(nodes.get(i), i);
-        }
-
-        // Two threads attempting conflicting locks
-        Thread t1 = new Thread(() -> {
-            System.out.println(
-                "Thread 1 - Lock China: " + lock("China", 9)
-            );
-        });
-
-        Thread t2 = new Thread(() -> {
-            System.out.println(
-                "Thread 2 - Lock Asia: " + lock("Asia", 10)
-            );
-        });
-
-        t1.start();
-        t2.start();
-
-        t1.join();
-        t2.join();
-
-        System.out.println("Final locks: " + lockedBy);
-        }
-    }
-
-
-/*
- * LIMITATIONS:
- * 1. Only one thread can execute lock/unlock/upgrade at a time.
- * 2. Even independent nodes (China and Egypt) cannot be processed concurrently.
- * 3. Performance decreases under high thread contention.
- * 4. Threads may experience starvation; synchronized does not guarantee fairness.
- */
+}

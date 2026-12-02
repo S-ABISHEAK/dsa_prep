@@ -1,7 +1,7 @@
 
 import java.util.*;
 
-public class Main {
+public class TreeOfLockingSpace {
 
     static class Node {
         String name;
@@ -36,12 +36,8 @@ public class Main {
 
                 Node parent = queue.poll();
 
-                for (int i = 0;
-                     i < m && next < names.size();
-                     i++) {
-
-                    Node child =
-                        new Node(names.get(next++), parent);
+                for (int i = 0; i < m && next < names.size(); i++) {
+                    Node child = new Node(names.get(next++), parent);
 
                     parent.children.add(child);
                     nodeMap.put(child.name, child);
@@ -79,7 +75,7 @@ public class Main {
             }
         }
 
-        // Operation 1: Lock
+        
         boolean lock(String name, int userId) {
 
             Node node = nodeMap.get(name);
@@ -106,7 +102,7 @@ public class Main {
             return true;
         }
 
-        // Operation 2: Unlock
+        
         boolean unlock(String name, int userId) {
 
             Node node = nodeMap.get(name);
@@ -125,7 +121,7 @@ public class Main {
             return true;
         }
 
-        // Operation 3: Upgrade
+        
         boolean upgrade(String name, int userId) {
 
             Node node = nodeMap.get(name);
@@ -167,18 +163,18 @@ public class Main {
 
                     } else if (child.lockedDescendantCount > 0) {
 
-                        // Explore only branches containing locks
+                        // Explore only branches containing locks , when ever we want to go lower than a single level , use BFS
                         queue.add(child);
                     }
                 }
             }
 
-            // Step 2: Unlock all verified descendants
+            // Unlock all verified descendants
             for (Node lockedNode : lockedNodes) {
                 unlock(lockedNode.name, userId);
             }
 
-            // Step 3: Lock current node
+            // Lock current node
             return lock(name, userId);
         }
     }
@@ -187,21 +183,21 @@ public class Main {
 
         Scanner scanner = new Scanner(System.in);
 
-        int n = scanner.nextInt();
-        int m = scanner.nextInt();
-        int q = scanner.nextInt();
+        int nodes = scanner.nextInt();
+        int m_ary = scanner.nextInt();
+        int queries = scanner.nextInt();
 
         List<String> names = new ArrayList<>();
 
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < nodes; i++) {
             names.add(scanner.next());
         }
 
-        LockingTree tree = new LockingTree(names, m);
+        LockingTree tree = new LockingTree(names, m_ary);
 
         StringBuilder output = new StringBuilder();
 
-        for (int i = 0; i < q; i++) {
+        for (int i = 0; i < queries; i++) {
 
             int operation = scanner.nextInt();
             String name = scanner.next();
